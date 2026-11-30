@@ -91,10 +91,13 @@ BarWidget {
   // file is ignored and ids are plain global numbers.
   readonly property int blockSize: 10
   property var blockByMonitor: ({})
+  // Blocks of monitors unplugged right now, listed without a connector.
+  property var unpluggedBlocks: ({})
   property int highestBlock: -1
 
   function readBlocks(text) {
     var next = {}
+    var unplugged = {}
     var highest = -1
     var lines = String(text || "").split("\n")
     for (var i = 0; i < lines.length; i++) {
@@ -104,8 +107,10 @@ BarWidget {
       if (!(block >= 0)) continue
       if (block > highest) highest = block
       if (fields[1] !== "") next[fields[1]] = block
+      else unplugged[block] = true
     }
     root.blockByMonitor = next
+    root.unpluggedBlocks = unplugged
     root.highestBlock = highest
   }
 
@@ -143,6 +148,12 @@ BarWidget {
       if (blocks[name] === block) return name
     }
     return ""
+  }
+
+  // Whether this id's block belongs to a monitor that is unplugged right now.
+  function blockUnplugged(id) {
+    if (!root.omarchyMonitorBlocks) return false
+    return root.unpluggedBlocks[root.blockOf(id)] === true
   }
 
   // --- keeping Hyprland's view fresh ---------------------------------------
@@ -380,6 +391,7 @@ BarWidget {
     var __ = root.workspaceRules
     var ___ = root.rulesLoaded
     var ____ = root.blockByMonitor
+    var _____ = root.unpluggedBlocks
     var mine = root.screenName
     var active = root.activeId
     var maxId = root.effectiveMaxId
@@ -453,7 +465,12 @@ BarWidget {
       // A workspace rule that pins the id wins, then Omarchy's per-monitor
       // block (setups that keep global ids can switch Omarchy's renumbering
       // off and pin with rules instead).
-      var owner2 = owners[id2] || ruleOwners[id2] || root.blockOwnerOf(id2) || (pred > 0 ? owners[pred] : firstOwner)
+      var owner2 = owners[id2] || ruleOwners[id2] || root.blockOwnerOf(id2)
+      // A block whose monitor is unplugged still belongs to that monitor, so
+      // its empty numbers go on no bar, as on the stock bar, rather than on
+      // the bar of a nearby workspace.
+      if (!owner2 && root.blockUnplugged(id2)) continue
+      if (!owner2) owner2 = pred > 0 ? owners[pred] : firstOwner
       if (owner2 === mine) filled.push(id2)
     }
     if (filled.length === 0 && active > 0 && active <= maxId && (owners[active] === undefined || owners[active] === mine)) {
