@@ -6,18 +6,29 @@ const vm = require('node:vm');
 
 // Exercise the actual model helpers without requiring a running QML engine.
 const source = readFileSync(join(__dirname, '..', 'Workspaces.qml'), 'utf8');
-function helper(name) {
-  const start = source.indexOf(`  function ${name}(`);
-  assert.notEqual(start, -1);
-  const body = source.indexOf('{', start);
+function closing(open) {
   let depth = 1;
-  let end = body + 1;
+  let end = open + 1;
   while (depth && end < source.length) {
     if (source[end] === '{') depth++;
     if (source[end] === '}') depth--;
     end++;
   }
-  return source.slice(start, end);
+  return end;
+}
+function helper(name) {
+  const start = source.indexOf(`  function ${name}(`);
+  assert.notEqual(start, -1);
+  return source.slice(start, closing(source.indexOf('{', start)));
+}
+// A binding's value, as the body of a function: a `{ ... }` block as it is,
+// a plain expression (which ends at the first blank line) wrapped in a return.
+function binding(name) {
+  const match = source.match(new RegExp(`\\n  readonly property \\w+ ${name}: `));
+  assert.ok(match);
+  const start = match.index + match[0].length;
+  if (source[start] === '{') return source.slice(start + 1, closing(start) - 1);
+  return `return (${source.slice(start, source.indexOf('\n\n', start))})`;
 }
 function model() {
   const root = { liveClients: [], clientsLoaded: true, showIcons: true, maxIcons: 0, iconFor: c => c.class };
@@ -116,4 +127,53 @@ test('events during a running query schedule one follow-up', () => {
   assert.equal(starts, 1);
   context.refreshClients();
   assert.equal(clientsProc.running, true);
+});
+
+// Omarchy's per-monitor blocks: one bar, on the monitor named screenName, runs
+// the real visibleIds binding. Every monitor that appears is plugged in and
+// shows the first workspace listed on it.
+function bar(screenName, { state, workspaces, rules = [] }) {
+  const names = [...new Set([screenName, ...workspaces.map(w => w.monitor.name)])];
+  const monitors = names.map(name => ({
+    name, activeWorkspace: workspaces.find(w => w.monitor.name === name) || null,
+  }));
+  const root = {
+    screenName, perMonitor: true, showEmpty: true, omarchyMonitorBlocks: true, maxWorkspaceId: 10,
+    blockSize: 10, revision: 0, workspaceRules: rules, rulesLoaded: true,
+    hasWindows: workspace => workspace.windows > 0,
+  };
+  const Hyprland = {
+    workspaces: { values: workspaces }, monitors: { values: monitors }, focusedWorkspace: null,
+  };
+  const context = vm.createContext({ root, Hyprland });
+  for (const name of ['readBlocks', 'blockOf', 'blockOwnerOf', 'blockUnplugged', 'monitorNameOf',
+    'ruleMonitorMatches', 'resolveRuleMonitor', 'ruleOwnerById', 'compareIds']) {
+    vm.runInContext(helper(name), context);
+    root[name] = context[name];
+  }
+  for (const name of ['hyprMonitor', 'activeId', 'effectiveMaxId', 'ownBlock', 'visibleIds']) {
+    const value = new Function('root', 'Hyprland', binding(name));
+    Object.defineProperty(root, name, { get: () => value(root, Hyprland) });
+  }
+  root.readBlocks(state);
+  return root;
+}
+const ws = (id, monitor, windows = 1) => ({ id, monitor: { name: monitor }, windows });
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+test('only an unplugged monitor\'s block is left off the bars', () => {
+  const state = '0\teDP-1\tPanel A\n1\t\tMonitor B\n2\tDP-2\tMonitor C\n';
+  const workspaces = [ws(3, 'eDP-1'), ws(21, 'DP-2')];
+  assert.deepEqual(bar('eDP-1', { state, workspaces }).visibleIds, range(1, 10));
+  assert.deepEqual(bar('DP-2', { state, workspaces }).visibleIds, range(21, 30));
+  // Without a state file, numbers still go to the nearest live workspace below.
+  const loose = [ws(1, 'eDP-1'), ws(6, 'DP-2')];
+  assert.deepEqual(bar('eDP-1', { state: '', workspaces: loose }).visibleIds, range(1, 5));
+});
+
+test('live workspaces and rules still show inside an unplugged block', () => {
+  const state = '0\teDP-1\tPanel A\n1\t\tMonitor B\n';
+  const workspaces = [ws(3, 'eDP-1'), ws(12, 'eDP-1', 0)];
+  const rules = [{ id: 15, monitor: 'eDP-1' }];
+  assert.deepEqual(bar('eDP-1', { state, workspaces, rules }).visibleIds, [...range(1, 10), 12, 15]);
 });
