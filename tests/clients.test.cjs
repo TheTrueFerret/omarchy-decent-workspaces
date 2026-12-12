@@ -177,3 +177,18 @@ test('live workspaces and rules still show inside an unplugged block', () => {
   const rules = [{ id: 15, monitor: 'eDP-1' }];
   assert.deepEqual(bar('eDP-1', { state, workspaces, rules }).visibleIds, [...range(1, 10), 12, 15]);
 });
+
+test('Omarchy 4.6\'s state file wins, the old one stands in', () => {
+  const root = { blocksText: '', legacyBlocksText: '' };
+  const context = vm.createContext({ root });
+  for (const name of ['readBlocks', 'readBlockFiles']) {
+    vm.runInContext(helper(name), context);
+    root[name] = context[name];
+  }
+  root.legacyBlocksText = '0\teDP-1\tPanel A\n';
+  root.readBlockFiles();
+  assert.deepEqual({ ...root.blockByMonitor }, { 'eDP-1': 0 });
+  root.blocksText = '0\teDP-1\tPanel A\n1\tHDMI-A-1\tMonitor B\n';
+  root.readBlockFiles();
+  assert.deepEqual({ ...root.blockByMonitor }, { 'eDP-1': 0, 'HDMI-A-1': 1 });
+});

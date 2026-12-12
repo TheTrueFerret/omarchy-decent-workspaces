@@ -114,13 +114,33 @@ BarWidget {
     root.highestBlock = highest
   }
 
+  // Omarchy 4.6 moved the state file into omarchy/monitors/workspaces
+  // (migration 1793461630); older releases keep it at
+  // omarchy/monitor-workspaces. The new one wins once it has any content.
+  readonly property string omarchyStateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy"
+  property string blocksText: ""
+  property string legacyBlocksText: ""
+
+  function readBlockFiles() {
+    root.readBlocks(root.blocksText !== "" ? root.blocksText : root.legacyBlocksText)
+  }
+
   FileView {
-    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitor-workspaces"
+    path: root.omarchyStateDir + "/monitors/workspaces"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.readBlocks(text())
-    onLoadFailed: root.readBlocks("")
+    onLoaded: { root.blocksText = text(); root.readBlockFiles() }
+    onLoadFailed: { root.blocksText = ""; root.readBlockFiles() }
+  }
+
+  FileView {
+    path: root.omarchyStateDir + "/monitor-workspaces"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { root.legacyBlocksText = text(); root.readBlockFiles() }
+    onLoadFailed: { root.legacyBlocksText = ""; root.readBlockFiles() }
   }
 
   // With blocks on, the range never cuts a monitor's block in half: the
